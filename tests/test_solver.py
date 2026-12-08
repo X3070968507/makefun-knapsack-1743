@@ -83,5 +83,34 @@ class TestSolver(unittest.TestCase):
         self.assertEqual(solver.solve(cap, pairs), dp[cap])
 
 
+    def test_branch_and_bound_vs_sparse_dp(self):
+        # n > 42 and capacity too large for the DP path -> branch-and-bound.
+        # Cross-check against an independent sparse (dict) DP.
+        rng = random.Random(99)
+        for trial in range(8):
+            n = 60
+            pairs = [(rng.randint(1000, 9000), rng.randint(1, 10000))
+                     for _ in range(n)]
+            cap = sum(w for w, _ in pairs) // 2
+            states = {0: 0}
+            for w, v in pairs:
+                for sw, sv in list(states.items()):
+                    nw, nv = sw + w, sv + v
+                    if nw <= cap and nv > states.get(nw, -1):
+                        states[nw] = nv
+                # Pareto-prune dominated states to keep the test fast.
+                pruned = {}
+                best_v = -1
+                for sw in sorted(states):
+                    if states[sw] > best_v:
+                        pruned[sw] = states[sw]
+                        best_v = states[sw]
+                states = pruned
+            self.assertEqual(solver.solve(cap, pairs), max(states.values()))
+
+    def test_all_items_fit(self):
+        self.assertEqual(run_cli("3 100\n10 5\n20 7\n30 9\n"), "21")
+
+
 if __name__ == "__main__":
     unittest.main()

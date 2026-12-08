@@ -10,7 +10,8 @@ compatible, no dependencies). It picks the algorithm that fits the instance:
 - **DP by capacity** when capacity is moderate (`n * capacity` small),
 - **meet-in-the-middle** with Pareto pruning for `n <= 42` and huge capacity,
 - **branch-and-bound** otherwise: items sorted by value/weight ratio,
-  fractional-knapsack (LP) upper bound, strong greedy incumbent first,
+  fractional-knapsack (LP) upper bound evaluated in O(log n) via prefix sums
+  and bisect, and a greedy + 1-swap local-search incumbent computed first,
 - **time-aware fallback**: if the search exceeds the soft time budget
   (`KNAPSACK_TIME_LIMIT` seconds, default 4.5), it returns the best feasible
   value found instead of being killed with no output.

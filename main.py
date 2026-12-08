@@ -148,12 +148,61 @@ def _greedy(items, cap, key):
 
 
 def _incumbent(items, cap):
-    """Strong feasible lower bound from several greedy orders."""
+    """Strong feasible lower bound: greedy orders + 1-swap local search."""
     best = max((v for _, v in items), default=0)
     best = max(best, _greedy(items, cap, lambda it: it[1] / it[0]))
     best = max(best, _greedy(items, cap, lambda it: it[1]))
     best = max(best, _greedy(items, cap, lambda it: -it[0]))
-    return best
+    if len(items) > 800:
+        return best  # keep the incumbent cheap on very large instances
+    # Ratio-greedy selection, then improve by profitable 1-for-1 swaps and
+    # by filling leftover room. A tighter incumbent prunes far more of the
+    # branch-and-bound tree (and improves the time-limit fallback answer).
+    order = sorted(range(len(items)),
+                   key=lambda i: items[i][1] / items[i][0], reverse=True)
+    chosen = [False] * len(items)
+    used = 0
+    value = 0
+    for i in order:
+        w, v = items[i]
+        if used + w <= cap:
+            chosen[i] = True
+            used += w
+            value += v
+    for _ in range(4):
+        improved = False
+        for i in order:
+            if chosen[i]:
+                continue
+            w, v = items[i]
+            if used + w <= cap:
+                chosen[i] = True
+                used += w
+                value += v
+                improved = True
+                continue
+            # Best single swap: drop a chosen item worth less than v whose
+            # removal makes room for i.
+            drop = -1
+            drop_gain = 0
+            for j in order:
+                if not chosen[j]:
+                    continue
+                wj, vj = items[j]
+                if v - vj > drop_gain and used - wj + w <= cap:
+                    drop = j
+                    drop_gain = v - vj
+            if drop >= 0:
+                chosen[drop] = False
+                used -= items[drop][0]
+                value -= items[drop][1]
+                chosen[i] = True
+                used += w
+                value += v
+                improved = True
+        if not improved:
+            break
+    return max(best, value)
 
 
 def _solve_dp(items, cap):
@@ -172,17 +221,26 @@ def _solve_dp(items, cap):
 def _enumerate(items, cap):
     weights = [0]
     values = [0]
+    total = 0
     for w, v in items:
-        pairs = [(ow + w, ov + v) for ow, ov in zip(weights, values)
-                 if ow + w <= cap]
-        if pairs:
-            weights += [p[0] for p in pairs]
-            values += [p[1] for p in pairs]
+        total += w
+        if total <= cap:
+            # No subset can exceed capacity yet: skip the filter entirely.
+            weights += [ow + w for ow in weights]
+            values += [ov + v for ov in values]
+        else:
+            pairs = [(ow + w, ov + v) for ow, ov in zip(weights, values)
+                     if ow + w <= cap]
+            if pairs:
+                weights += [p[0] for p in pairs]
+                values += [p[1] for p in pairs]
     return weights, values
 
 
 def _solve_mitm(items, cap):
     """Meet-in-the-middle with Pareto pruning of the second half."""
+    # Heavy items first: over-capacity subsets get pruned earlier.
+    items = sorted(items, key=lambda it: it[0], reverse=True)
     mid = len(items) // 2
     w1, v1 = _enumerate(items[:mid], cap)
     w2, v2 = _enumerate(items[mid:], cap)
@@ -211,20 +269,23 @@ def _solve_branch_and_bound(items, cap, deadline):
     suffix_value = [0] * (n + 1)
     for i in range(n - 1, -1, -1):
         suffix_value[i] = suffix_value[i + 1] + values[i]
+    # Prefix sums over the ratio-sorted items make the fractional bound an
+    # O(log n) bisect instead of an O(n) scan at every search node.
+    prefix_w = [0] * (n + 1)
+    prefix_v = [0] * (n + 1)
+    for i in range(n):
+        prefix_w[i + 1] = prefix_w[i] + weights[i]
+        prefix_v[i + 1] = prefix_v[i] + values[i]
 
     best = _incumbent(items, cap)
 
     def bound(idx, room, value):
         # Fractional fill from idx; items are ratio-sorted.
-        total = value
-        for i in range(idx, n):
-            w = weights[i]
-            if w <= room:
-                room -= w
-                total += values[i]
-            else:
-                total += values[i] * (room / w)
-                break
+        k = bisect_right(prefix_w, prefix_w[idx] + room, idx, n + 1) - 1
+        total = value + (prefix_v[k] - prefix_v[idx])
+        if k < n:
+            room_left = room - (prefix_w[k] - prefix_w[idx])
+            total += values[k] * (room_left / weights[k])
         return total
 
     # Stack entries: (index, weight_used, value). Include-branch pushed last
@@ -263,6 +324,8 @@ def solve(capacity, pairs):
             items.append((w, v))
     if not items or capacity <= 0:
         return base
+    if sum(w for w, _ in items) <= capacity:
+        return base + sum(v for _, v in items)
 
     deadline = _START + _time_limit()
     n = len(items)
