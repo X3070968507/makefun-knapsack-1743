@@ -108,6 +108,27 @@ class TestSolver(unittest.TestCase):
                 states = pruned
             self.assertEqual(solver.solve(cap, pairs), max(states.values()))
 
+    def test_strongly_correlated_vs_sparse_dp(self):
+        # value = weight + const: fractional bound is weak, so this exercises
+        # the correlated-instance path (vectorised DP when numpy is present,
+        # branch-and-bound otherwise). Either way the answer must be exact.
+        rng = random.Random(4242)
+        pairs = [(w := rng.randint(5000, 15000), w + 500) for _ in range(80)]
+        cap = sum(w for w, _ in pairs) // 2
+        states = {0: 0}
+        for w, v in pairs:
+            for sw, sv in list(states.items()):
+                nw, nv = sw + w, sv + v
+                if nw <= cap and nv > states.get(nw, -1):
+                    states[nw] = nv
+            pruned, best_v = {}, -1
+            for sw in sorted(states):
+                if states[sw] > best_v:
+                    pruned[sw] = states[sw]
+                    best_v = states[sw]
+            states = pruned
+        self.assertEqual(solver.solve(cap, pairs), max(states.values()))
+
     def test_all_items_fit(self):
         self.assertEqual(run_cli("3 100\n10 5\n20 7\n30 9\n"), "21")
 

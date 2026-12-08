@@ -7,7 +7,10 @@
 A fast exact 0/1 knapsack solver in pure-stdlib Python (`main.py`, Python 3.13
 compatible, no dependencies). It picks the algorithm that fits the instance:
 
-- **DP by capacity** when capacity is moderate (`n * capacity` small),
+- **DP by capacity** when capacity is moderate (`n * capacity` small); for
+  strongly correlated instances (value tracks weight, where the fractional
+  bound is weak) a vectorised numpy DP is used when numpy is available and
+  the capacity DP is feasible — with a pure-stdlib fallback otherwise,
 - **meet-in-the-middle** with Pareto pruning for `n <= 42` and huge capacity,
 - **branch-and-bound** otherwise: items sorted by value/weight ratio,
   fractional-knapsack (LP) upper bound evaluated in O(log n) via prefix sums

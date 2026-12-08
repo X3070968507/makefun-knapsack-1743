@@ -312,6 +312,37 @@ def _solve_branch_and_bound(items, cap, deadline):
     return best
 
 
+def _strongly_correlated(items):
+    """True when value tracks weight closely (Pearson r > 0.9).
+
+    On such instances the fractional bound is weak and branch-and-bound can
+    explode, while DP by capacity stays predictable.
+    """
+    n = len(items)
+    if n < 3:
+        return False
+    mean_w = sum(w for w, _ in items) / n
+    mean_v = sum(v for _, v in items) / n
+    cov = sum((w - mean_w) * (v - mean_v) for w, v in items)
+    var_w = sum((w - mean_w) ** 2 for w, _ in items)
+    var_v = sum((v - mean_v) ** 2 for _, v in items)
+    if var_w <= 0 or var_v <= 0:
+        return False
+    return cov / (var_w * var_v) ** 0.5 > 0.9
+
+
+def _solve_dp_numpy(items, cap):
+    """Vectorised DP by capacity; only called when numpy is importable."""
+    import numpy as np
+
+    dp = np.zeros(cap + 1, dtype=np.int64)
+    for w, v in items:
+        if w <= cap:
+            # dp[:-w] + v materialises a temp, so the in-place max is safe.
+            np.maximum(dp[w:], dp[:-w] + v, out=dp[w:])
+    return int(dp[cap])
+
+
 def solve(capacity, pairs):
     base = 0
     items = []
@@ -340,6 +371,18 @@ def solve(capacity, pairs):
             return base + _solve_dp(items_i, cap_i)
         if n <= 42:
             return base + _solve_mitm(items_i, cap_i)
+        # Strongly correlated instances defeat the fractional bound; if the
+        # capacity DP is feasible and numpy is available, vectorise it.
+        # Uncorrelated instances skip this: branch-and-bound is far faster.
+        if (cap_i <= 10_000_000 and dp_cost <= 1_000_000_000
+                and all(float(v).is_integer() for _, v in items_i)
+                and sum(int(v) for _, v in items_i) < 1 << 62
+                and _strongly_correlated(items_i)):
+            try:
+                return base + _solve_dp_numpy(
+                    [(w, int(v)) for w, v in items_i], cap_i)
+            except ImportError:
+                pass  # stdlib-only environment: fall through to B&B
     elif n <= 42:
         return base + _solve_mitm(items, capacity)
 
